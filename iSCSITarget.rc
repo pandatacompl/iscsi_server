@@ -1,0 +1,31 @@
+#include <windows.h>
+#include "src/version.h"
+
+1 RT_MANIFEST "iSCSITarget.manifest"
+
+IDI_APPICON ICON "app.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     ISCSI_VERSION_MAJOR,ISCSI_VERSION_MINOR,ISCSI_VERSION_PATCH,0
+PRODUCTVERSION  ISCSI_VERSION_MAJOR,ISCSI_VERSION_MINOR,ISCSI_VERSION_PATCH,0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Pandata Sp. z o.o."
+            VALUE "FileDescription",  "PANDATA iSCSI Target Server"
+            VALUE "LegalCopyright",   "(C) 2026 Pandata Sp. z o.o. GNU GPL v3 or later."
+            VALUE "FileVersion",      ISCSI_VERSION_STR
+            VALUE "OriginalFilename", "iSCSITarget.exe"
+            VALUE "ProductName",      "PANDATA iSCSI Target Server"
+            VALUE "ProductVersion",   ISCSI_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

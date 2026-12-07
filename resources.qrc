@@ -1,0 +1,16 @@
+<RCC>
+    <qresource prefix="/">
+        <file>resources/arrow_down.svg</file>
+        <file alias="app.ico">app.ico</file>
+    </qresource>
+    <!-- Help -> Licenses (licensesdialog.cpp). The installer ships the same texts (build.ps1). -->
+    <qresource prefix="/licenses">
+        <file alias="THIRD_PARTY.txt">installer/THIRD_PARTY.txt</file>
+        <file alias="iSCSITarget-LICENSE.txt">LICENSE</file>
+        <file alias="Qt-LICENSE.txt">resources/licenses/Qt-LICENSE.txt</file>
+        <file alias="gcc-COPYING.RUNTIME.txt">resources/licenses/gcc-COPYING.RUNTIME.txt</file>
+        <file alias="gcc-COPYING3.txt">resources/licenses/gcc-COPYING3.txt</file>
+        <file alias="winpthreads-COPYING.txt">resources/licenses/winpthreads-COPYING.txt</file>
+        <file alias="mingw-w64-runtime-COPYING.txt">resources/licenses/mingw-w64-runtime-COPYING.txt</file>
+    </qresource>
+</RCC>

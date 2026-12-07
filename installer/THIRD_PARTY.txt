@@ -1,0 +1,43 @@
+iSCSI Target Server
+Copyright (C) 2026 Pandata Sp. z o.o.
+
+USE AT YOUR OWN RISK
+This program gives network clients direct read/write access to disks, partitions, disk
+images and RAID arrays, and can take local disks offline. A wrong configuration or a fault
+may damage or destroy data. Back up your data first. You use it at your own risk and take
+responsibility for the consequences. To the extent permitted by applicable law,
+Pandata Sp. z o.o. gives no warranty and accepts no liability for data loss or other damage
+(see also GNU GPL v3, sections 15-16).
+
+This program is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version. It is distributed
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. License: iSCSITarget-LICENSE.txt. Source code is offered where
+the program is downloaded: https://pandata.com.pl
+
+This program uses the following third-party software. The full license texts are in this
+folder (licenses\).
+
+Qt 5.14.2 (Qt5Core, Qt5Gui, Qt5Widgets, Qt5Network, Qt5Concurrent, Qt5Svg, platform,
+style and image format plugins), dynamically linked
+  Copyright (c) The Qt Company Ltd. and other contributors
+  GNU LGPL version 3. Source: https://download.qt.io/archive/qt/5.14/5.14.2/
+  The Qt DLLs may be replaced by compatible builds of your own.
+  License: Qt-LICENSE.txt
+
+GCC runtime (libgcc_s_seh-1.dll, libstdc++-6.dll) from MinGW-w64 GCC 7.3.0
+  Copyright (c) Free Software Foundation, Inc.
+  GNU GPL v3 with the GCC Runtime Library Exception, version 3.1.
+  License: gcc-COPYING3.txt, gcc-COPYING.RUNTIME.txt
+
+winpthreads (libwinpthread-1.dll) from MinGW-w64
+  Copyright (c) 2011 mingw-w64 project and others
+  MIT / ZPL 2.1. License: winpthreads-COPYING.txt
+
+MinGW-w64 runtime (statically linked start-up code and headers)
+  Copyright (c) mingw-w64 project and others
+  License: mingw-w64-runtime-COPYING.txt
+
+Windows APIs (kernel32, advapi32, crypt32, VirtDisk.dll) are parts of Windows and are not
+distributed with this program.
