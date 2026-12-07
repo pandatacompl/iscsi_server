@@ -16,10 +16,47 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QRegularExpressionValidator>
+#include <QApplication>
+#include <QEventLoop>
+#include <QFutureWatcher>
+#include <QThreadPool>
+#include <QtConcurrent>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <winioctl.h>
 #endif
+
+// Runs a blocking disk query (drive IOCTLs, raw sector reads) in a worker
+// thread and keeps the GUI event loop running meanwhile (user input excluded).
+// iSCSI sessions live in the GUI thread: if the initiator runs on this same
+// machine, its disk is one of the \\.\PhysicalDriveN being queried, the query
+// becomes a SCSI command to this very server, and doing it in the GUI thread
+// deadlocks (the app hangs on "Add LUN" while a session is connected).
+// A private pool: the global one may be full of commands blocked on I/O.
+template <typename F>
+static auto runOffGuiThread(F fn) -> decltype(fn())
+{
+    static QThreadPool *pool = [] {
+        auto *p = new QThreadPool;
+        p->setMaxThreadCount(4);
+        return p;
+    }();
+    QFutureWatcher<decltype(fn())> watcher;
+    QEventLoop loop;
+    QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
+    watcher.setFuture(QtConcurrent::run(pool, fn));
+    if (!watcher.isFinished()) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+        QApplication::restoreOverrideCursor();
+    }
+    return watcher.result();
+}
+
+static uint64_t queryVhdxSize(const QString &path)
+{
+    return runOffGuiThread([path] { return BackendVhdx::queryVirtualSize(path); });
+}
 
 
 // ─── Create sparse/pre-allocated file without zeroing ───────────────────────
@@ -145,7 +182,8 @@ static void fillDriveCombo(QComboBox *combo, QList<DialogDriveItem> &drives,
     drives.clear();
 
 #ifdef Q_OS_WIN
-    for (const auto &d : BackendPhysical::enumerateDrives()) {
+    const auto found = runOffGuiThread([] { return BackendPhysical::enumerateDrives(); });
+    for (const auto &d : found) {
         DialogDriveItem item;
         item.path = d.path;
         item.size = d.sizeBytes;
@@ -583,7 +621,7 @@ void RaidMemberDialog::onBrowseFile()
     if (!path.isEmpty()) {
         m_filePathEdit->setText(path);
         if (type == (int)LunSourceType::VhdxVhd) {
-            m_sourceSize = BackendVhdx::queryVirtualSize(path);
+            m_sourceSize = queryVhdxSize(path);
             if (m_sourceSize == 0)
                 m_sourceSize = QFileInfo(path).size();
         } else {
@@ -625,7 +663,7 @@ void RaidMemberDialog::onCreateFile()
     }
 
     m_filePathEdit->setText(path);
-    m_sourceSize = isVhdx ? BackendVhdx::queryVirtualSize(path) : sizeBytes;
+    m_sourceSize = isVhdx ? queryVhdxSize(path) : sizeBytes;
     if (m_sourceSize == 0) m_sourceSize = sizeBytes;
     updateSizeInfo();
 }
@@ -660,7 +698,7 @@ void RaidMemberDialog::populateFromConfig(const RaidMemberConfig &config)
     } else {
         m_filePathEdit->setText(config.path);
         if (config.sourceType == LunSourceType::VhdxVhd) {
-            m_sourceSize = BackendVhdx::queryVirtualSize(config.path);
+            m_sourceSize = queryVhdxSize(config.path);
             if (m_sourceSize == 0 && QFileInfo(config.path).exists())
                 m_sourceSize = QFileInfo(config.path).size();
         } else {
@@ -732,6 +770,7 @@ LunDialog::LunDialog(int nextLunId, QWidget *parent) : QDialog(parent)
 {
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     setupUi();
+    m_serialFollow = true;   // a new LUN takes the serial of its source
     onSourceTypeChanged(m_sourceTypeCombo->currentIndex());   // reads the drives
     m_lunIdSpin->setValue(nextLunId);
 }
@@ -742,6 +781,7 @@ LunDialog::LunDialog(const LunConfig &config, QWidget *parent) : QDialog(parent)
     setupUi();
     populateFromConfig(config);
     onSourceTypeChanged(m_sourceTypeCombo->currentIndex());
+    m_serialFollow = true;   // from now on only user changes of the source
 }
 
 void LunDialog::setupUi()
@@ -1026,10 +1066,17 @@ void LunDialog::setupUi()
         if (idx >= 0 && idx < m_drives.size()) {
             m_sourceSize = m_drives[idx].size;
             updateSizeInfo();
-            m_serialEdit->setText(m_drives[idx].serialNumber);
         }
+        updateAutoSerial();
         m_partTable->hide();
         m_partTable->setRowCount(0);
+    });
+    // Browse/Create set the path through setText, so this covers them too.
+    connect(m_filePathEdit, &QLineEdit::textChanged, this, &LunDialog::updateAutoSerial);
+    // A serial typed by hand is kept; clearing the field hands it back to
+    // the source (filled again on the next source change).
+    connect(m_serialEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+        m_serialTyped = !text.trimmed().isEmpty();
     });
     connect(m_browseBtn, &QPushButton::clicked, this, &LunDialog::onBrowseFile);
     connect(m_createBtn, &QPushButton::clicked, this, &LunDialog::onCreateFile);
@@ -1081,16 +1128,52 @@ void LunDialog::onSourceTypeChanged(int index)
                                   type == (int)LunSourceType::VhdxVhd);
     m_takeOfflineCheck->setVisible(diskBacked);
 
-    // Path and serial are kept on purpose: switching type back and forth while
-    // editing a LUN must not lose what was configured. Only fill an empty
-    // serial from the selected drive.
-    if (type == (int)LunSourceType::PhysicalDisk && m_serialEdit->text().isEmpty()) {
-        int idx = m_diskCombo->currentIndex();
-        if (idx >= 0 && idx < m_drives.size())
-            m_serialEdit->setText(m_drives[idx].serialNumber);
-    }
+    // The path is kept on purpose: switching type back and forth while
+    // editing a LUN must not lose what was configured. The serial follows the
+    // source unless it was typed by hand.
+    updateAutoSerial();
 
     adjustSize();
+}
+
+// Serial derived from the source: the drive's own serial for a physical disk,
+// the file name (without extension) for an image or VHD/VHDX, none for RAID
+// (the server then reports a stable per-target/LUN hash). The serial is sent
+// as ASCII (VPD 0x80, also shown as the product ID), so characters outside
+// [A-Za-z0-9._-] become '_'; a name with nothing usable gives no serial.
+QString LunDialog::autoSerial() const
+{
+    const int type = m_sourceTypeCombo->currentData().toInt();
+    if (type == (int)LunSourceType::PhysicalDisk) {
+        const int idx = m_diskCombo->currentIndex();
+        if (idx >= 0 && idx < m_drives.size() && !m_drives[idx].missing)
+            return m_drives[idx].serialNumber.left(20);
+        return QString();
+    }
+    if (type != (int)LunSourceType::FileImage && type != (int)LunSourceType::VhdxVhd)
+        return QString();
+
+    const QString name = QFileInfo(m_filePathEdit->text().trimmed()).completeBaseName();
+    QString out;
+    for (const QChar c : name) {
+        const ushort u = c.unicode();
+        const bool ok = (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z')
+                     || (u >= '0' && u <= '9') || u == '.' || u == '-' || u == '_';
+        if (ok)
+            out += c;
+        else if (!out.endsWith('_'))
+            out += '_';
+    }
+    while (out.startsWith('_')) out.remove(0, 1);
+    out = out.left(20);
+    while (out.endsWith('_')) out.chop(1);
+    return out;
+}
+
+void LunDialog::updateAutoSerial()
+{
+    if (m_serialFollow && !m_serialTyped)
+        m_serialEdit->setText(autoSerial());
 }
 
 void LunDialog::onBrowseFile()
@@ -1107,7 +1190,7 @@ void LunDialog::onBrowseFile()
     if (!path.isEmpty()) {
         m_filePathEdit->setText(path);
         if (type == (int)LunSourceType::VhdxVhd) {
-            m_sourceSize = BackendVhdx::queryVirtualSize(path);
+            m_sourceSize = queryVhdxSize(path);
             if (m_sourceSize == 0)
                 m_sourceSize = QFileInfo(path).size(); // fallback
         } else {
@@ -1149,7 +1232,7 @@ void LunDialog::onCreateFile()
     }
 
     m_filePathEdit->setText(path);
-    m_sourceSize = isVhdx ? BackendVhdx::queryVirtualSize(path) : sizeBytes;
+    m_sourceSize = isVhdx ? queryVhdxSize(path) : sizeBytes;
     if (m_sourceSize == 0) m_sourceSize = sizeBytes;
     m_lengthAuto = true;
     m_lengthEdit->setText(QString::number(m_sourceSize / 512));
@@ -1168,6 +1251,11 @@ void LunDialog::onRefreshDrives()
         int idx = m_diskCombo->currentIndex();
         m_sourceSize = (idx >= 0 && idx < m_drives.size()) ? m_drives[idx].size : 0;
         updateSizeInfo();
+        // The combo was refilled with signals blocked: follow a changed
+        // selection (or the first fill of a new LUN), not a mere refresh.
+        const QString now = (idx >= 0 && idx < m_drives.size()) ? m_drives[idx].path : QString();
+        if (keep.isEmpty() || now.compare(keep, Qt::CaseInsensitive) != 0)
+            updateAutoSerial();
     }
 }
 
@@ -1189,7 +1277,7 @@ void LunDialog::onWholeDevice()
         QString path = m_filePathEdit->text();
         if (!path.isEmpty()) {
             if (srcType == (int)LunSourceType::VhdxVhd) {
-                m_sourceSize = BackendVhdx::queryVirtualSize(path);
+                m_sourceSize = queryVhdxSize(path);
                 if (m_sourceSize == 0)
                     m_sourceSize = QFileInfo(path).size();
             } else {
@@ -1222,7 +1310,7 @@ void LunDialog::onDetectPartitions()
         return;
     }
 
-    auto partitions = PartitionParser::parseFromPath(path);
+    auto partitions = runOffGuiThread([path] { return PartitionParser::parseFromPath(path); });
     if (partitions.isEmpty()) {
         QMessageBox::information(this, tr("Partitions"), tr("No partitions found"));
         return;
@@ -1362,7 +1450,7 @@ void LunDialog::populateFromConfig(const LunConfig &config)
     } else {
         m_filePathEdit->setText(config.path);
         if (config.sourceType == LunSourceType::VhdxVhd) {
-            m_sourceSize = BackendVhdx::queryVirtualSize(config.path);
+            m_sourceSize = queryVhdxSize(config.path);
             if (m_sourceSize == 0 && QFileInfo(config.path).exists())
                 m_sourceSize = QFileInfo(config.path).size();
         } else {
@@ -1379,6 +1467,8 @@ void LunDialog::populateFromConfig(const LunConfig &config)
     }
     m_readOnlyCheck->setChecked(config.readOnly);
     m_takeOfflineCheck->setChecked(config.takeOffline);
+    // An existing LUN keeps its serial until the user changes the source
+    // (m_serialFollow is still off here).
     m_serialEdit->setText(config.serialNumber);
 
     updateSizeInfo();

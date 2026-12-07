@@ -120,6 +120,8 @@ private:
     void populateFromConfig(const LunConfig &config);
     void updateSizeInfo();
     void refreshRaidMembersTable();
+    QString autoSerial() const;     // serial derived from the current source
+    void updateAutoSerial();        // apply it unless the serial was typed by hand
 
     QSpinBox  *m_lunIdSpin;
     QComboBox *m_sourceTypeCombo;
@@ -172,6 +174,11 @@ private:
     // Cached source size
     uint64_t m_sourceSize = 0;
     bool     m_lengthAuto = true;   // length follows offset until the user edits it
+    // The serial follows the source when the user changes it (type, disk,
+    // file), unless a serial was typed in this dialog. Off while the dialog
+    // is being filled, so opening an existing LUN keeps its serial.
+    bool     m_serialTyped = false;
+    bool     m_serialFollow = false;
 
     QList<DialogDriveItem> m_drives;
     // The drive list is read only when the source type is Physical Disk:
